@@ -93,6 +93,13 @@ Verified locally during implementation: app starts, 24/24 pytest tests pass
 detects a runtime-generated fake credential (exit 1, redacted, throwaway),
 Trivy simulation flags a known-vulnerable dependency.
 
+First CI run on GitHub ([run 48714551453](https://github.com/aasz253/automated-devsecops-cicd-pipeline/actions/runs/48714551453)):
+tests ✅ · Gitleaks ✅ · Docker build + Trivy image scan + SBOM ✅
+(CRITICAL=0, HIGH=9, MEDIUM=38, LOW=23) · Sonar skipped (unconfigured) ·
+gate **BLOCK** (fail-closed) · publish skipped. The weekly
+`security.yml` rescan passed. Connecting SonarCloud (below) is the one
+remaining step to a fully green main-branch pipeline.
+
 Requires **your** accounts/interaction before the full cloud pipeline is green:
 
 1. **SonarCloud (free)** — create org → set repo variables

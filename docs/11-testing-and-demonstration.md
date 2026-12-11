@@ -15,7 +15,7 @@ CI run page + `reports/` artifacts over cropped log images.
 | Why | baseline: every check must pass on good code, or the pipeline cries wolf |
 | Commands | `make test` · `make coverage` · `make scan-fs` · `gitleaks detect …` (needs git repo) |
 | Expected | tests green, coverage XML produced, 0 vulns, 0 leaks |
-| **Actual (local)** | **24/24 pytest passed, ~96% coverage of `app/`; Trivy fs: 0 vulnerabilities / 0 misconfigurations; app served `/`, `/health`, register correctly under uvicorn** |
+| **Actual** | **Local: 24/24 pytest passed, ~96% coverage; Trivy fs 0/0; uvicorn served `/`, `/health`, register. CI run [48714551453](https://github.com/aasz253/automated-devsecops-cicd-pipeline/actions/runs/48714551453): test ✅, secret-scan ✅, container-scan ✅, sonar skipped (unconfigured), gate ❌ BLOCK (fail-closed on Sonar), publish skipped — exactly the designed behaviour before the Sonar checkpoint** |
 | Evidence | terminal output; CI `test` + artifacts `test-report`, `scanned-image` |
 | Lesson | a gate that fails clean code gets bypassed — tune rules, not thresholds |
 | Fix if failing | read the specific failure; never widen allowlists blindly |
@@ -65,7 +65,7 @@ CI run page + `reports/` artifacts over cropped log images.
 | Why | prove base-layer CVEs surface in the *image* scan even if app deps are clean |
 | Commands | push branch → CI `container-scan` (runner has Docker) or locally `docker build` + `trivy image` |
 | Expected | Trivy image report with OS-package CVEs; CRITICALs BLOCK |
-| Actual | **Filesystem scan verified locally (Tests 1/4); image scan runs in CI** — capture the first CI `trivy-image.json` artifact as evidence |
+| **Actual** | **Image scan verified in CI run 48714551453: image built on the runner with the current `python:3.12-slim` base → CRITICAL=0, HIGH=9, MEDIUM=38, LOW=23 (gate PASS on Trivy). The old-base branch variant remains a manual demo: push it and compare counts** |
 | Lesson | slim/old bases inherit years of CVEs; rebuilds on patched bases are the fix |
 | Fix | restore current base (pin by digest for reproducibility), rebuild, rescan |
 
@@ -86,7 +86,7 @@ CI run page + `reports/` artifacts over cropped log images.
 |---|---|
 | Change | restore clean `main`; merge/push |
 | Expected | all jobs green → gate ALLOW → GHCR image by SHA → `make staging-up` → `/health` OK; rollback to previous SHA works |
-| Actual (partial) | app verified under uvicorn locally; **Docker build/staging await your Docker install (doc 03), GHCR publish awaits a gate-passing main run (needs doc 05)** |
+| Actual (partial) | Docker image **builds in CI** ✅ (run 48714551453); app verified under uvicorn locally; **GHCR publish correctly skipped** until the gate passes (needs your SonarCloud setup, doc 05), and local staging awaits your Docker install (doc 03) |
 | Evidence to capture | CI run (all jobs green), GHCR package page digest, `curl /health`, rollback repeat |
 | Lesson | "deployed" = healthy *published artifact*, not a green checkmark alone |
 

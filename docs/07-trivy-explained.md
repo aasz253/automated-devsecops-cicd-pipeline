@@ -35,6 +35,7 @@ locally built tag; `severity: CRITICAL,HIGH,MEDIUM,LOW`, `ignore-unfixed`).
 | Target | Command | Actual result |
 |---|---|---|
 | This repo (filesystem) | `make scan-fs` | **0 vulnerabilities, 0 misconfigurations** in `reports/trivy-fs.json` |
+| Built image (CI run 48714551453) | `container-scan` job → gate log | Docker build succeeded on the runner; Trivy image: **CRITICAL=0, HIGH=9, MEDIUM=38, LOW=23** (within policy; HIGHs tracked for base-image updates) |
 | Throwaway vulnerable deps | `make simulate-vuln` | `pyyaml==3.13` + `urllib3==1.24.3` in `/tmp` → **12 findings (2 CRITICAL: CVE-2017-18342; 6 HIGH incl. CVE-2023-43804; 4 MEDIUM)** → gate policy BLOCKs |
 
 Note the version lesson: Trivy ≥0.77 takes the target **positionally**
