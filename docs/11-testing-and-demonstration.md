@@ -95,3 +95,23 @@ CI run page + `reports/` artifacts over cropped log images.
 CI run overview (all jobs) · gate job log (`SECURITY GATE: ALLOW/BLOCK`) ·
 SonarCloud Quality Gate · Gitleaks redacted finding · Trivy JSON summary ·
 GHCR package · `curl /health` from staging · one deliberate-failure run.
+
+## Final validation checklist (Phase 9) — evidence, not claims
+
+| # | Item | Status | Evidence |
+|---|---|---|---|
+| 1 | App starts | ✅ | uvicorn locally: `/`, `/health`, register responded |
+| 2 | All required tests execute | ✅ | 24 passed locally + CI `test` job |
+| 3 | SonarQube analysis works | ⏳ | Needs your SonarCloud org/token (doc 05); job wired + fail-closed until then |
+| 4 | Gitleaks detects controlled fake secret | ✅ | `make simulate-secret` exit 1 (redacted, throwaway) |
+| 5 | Trivy detects vulnerable dep | ✅ | `make simulate-vuln`: 2 CRITICAL / 6 HIGH / 4 MEDIUM |
+| 6 | Gate blocks failed/unconfigured build | ✅ | CI run 48714551453: gate BLOCK, publish skipped; gate unit tests |
+| 7 | Clean build passes | ✅ locally / CI-except-Sonar | gate ALLOW locally with all-success inputs; CI green except Sonar-gated BLOCK (by design) |
+| 8 | Docker image generation | ✅ CI | `container-scan` built image on runner (no local Docker yet) |
+| 9 | GHCR publishing | ⏳ | wired main-only post-gate; runs after Sonar checkpoint |
+| 10 | Staging deployment | ⏳ | scripts ready + Compose validated (`docker-compose config`); needs local Docker install |
+| 11 | Health checks | ✅ logic / ⏳ in-container | `/health` DB ping verified via uvicorn; Compose healthcheck configured |
+| 12 | Rollback instructions valid | ✅ config-level | `rollback-local.sh` by SHA; exercised after first publish |
+| 13 | Documentation matches implementation | ✅ | docs written from the implemented files; numbers updated from real runs |
+| 14 | No real secrets committed | ✅ | Gitleaks full-history clean on repo (exit 0); `.env` ignored |
+| 15 | No mandatory job bypassable | ✅ | no `continue-on-error` on checks; gate fails closed; publish `needs` gate |
