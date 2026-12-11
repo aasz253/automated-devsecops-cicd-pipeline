@@ -1,0 +1,10 @@
+# Trivy configuration (CLI: --config security/trivy.yaml).
+# The CI gate enforces severity policy from security-policy.yaml by parsing
+# the JSON report; exit-code here is 0 so the gate — not the scanner alone —
+# makes the final, auditable decision.
+severity: HIGH,CRITICAL,MEDIUM,LOW
+ignore-unfixed: true
+exit-code: "0"
+vuln-type: [os, library]
+security-checks: [vuln, config]
+format: json

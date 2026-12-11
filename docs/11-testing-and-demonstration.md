@@ -1,0 +1,97 @@
+# 11 — Testing & Demonstration (Phase 4)
+
+Rule for every scenario: intentionally-broken artefacts live on throwaway
+branches or in `/tmp` — **never** in the production build path of `main`.
+"Actual result" below records what was really observed during
+implementation (Dec 2026, this laptop) vs. what awaits your SonarCloud /
+Docker checkpoints. Screenshots to capture are listed per test: prefer the
+CI run page + `reports/` artifacts over cropped log images.
+
+## TEST 1 — Clean code ✅ (locally verified; CI pending your Sonar setup)
+
+| | |
+|---|---|
+| Change | none — `main` as-is |
+| Why | baseline: every check must pass on good code, or the pipeline cries wolf |
+| Commands | `make test` · `make coverage` · `make scan-fs` · `gitleaks detect …` (needs git repo) |
+| Expected | tests green, coverage XML produced, 0 vulns, 0 leaks |
+| **Actual (local)** | **24/24 pytest passed, ~96% coverage of `app/`; Trivy fs: 0 vulnerabilities / 0 misconfigurations; app served `/`, `/health`, register correctly under uvicorn** |
+| Evidence | terminal output; CI `test` + artifacts `test-report`, `scanned-image` |
+| Lesson | a gate that fails clean code gets bypassed — tune rules, not thresholds |
+| Fix if failing | read the specific failure; never widen allowlists blindly |
+
+## TEST 2 — Code-quality failure (Sonar) ⏳ pending SonarCloud checkpoint
+
+| | |
+|---|---|
+| Change | on a branch: add `eval(user_input)`-style code (taint/vulnerability rule) |
+| Why | prove SAST + Quality Gate stop a merge/publish |
+| Commands | push branch → PR to `main` → watch `sonar` job |
+| Expected | Quality Gate **FAILED** (new vulnerability), gate BLOCKs |
+| Actual | **Not yet executable**: needs your free SonarCloud org + `SONAR_TOKEN` (doc 05). Gate logic for this path is unit-tested (`sonar_result != success` → BLOCK) |
+| Evidence to capture | SonarCloud Quality Gate page + CI sonar/gate jobs |
+| Lesson | scanners report; the **gate** (server-side QG + our policy) decides |
+| Fix | remove the vulnerable pattern, push, gate re-evaluates |
+
+## TEST 3 — Secret leakage ✅ (locally verified)
+
+| | |
+|---|---|
+| Change | `make simulate-secret` — throwaway `/tmp` repo, runtime-generated fake AWS pair, committed once |
+| Why | prove history scanning + redaction + gate block |
+| Expected | Gitleaks exit 1, value redacted, real repo untouched |
+| **Actual** | **exit 1 → "security gate would BLOCK"; throwaway repo deleted.** Journey: 24-char key ✗ (format), hex-only ✗ (entropy), AWS `EXAMPLEKEY` ✗ (allowlisted example), random 40-char ✅ detected |
+| Evidence | script output (redacted); CI `secret-scan` job on a demo branch |
+| Lesson | deleting a secret later doesn't help — **rotate** (doc 06) |
+| Fix | rotate credential, purge history, add pre-commit scanning |
+
+## TEST 4 — Vulnerable dependency ✅ (locally verified)
+
+| | |
+|---|---|
+| Change | `make simulate-vuln` — `/tmp` requirements: `pyyaml==3.13`, `urllib3==1.24.3` |
+| Why | prove known-CVE detection maps to gate policy |
+| Expected | CRITICAL findings → BLOCK (`fail_on_critical: true`) |
+| **Actual** | **12 findings: 2 CRITICAL (`CVE-2017-18342`, pyyaml 3.13), 6 HIGH (incl. `CVE-2023-43804`), 4 MEDIUM** |
+| Evidence | Trivy JSON counts; CI container-scan job |
+| Lesson | HIGH-only sets *report* under current policy — know your thresholds (doc 09) |
+| Fix | bump pins (`pip install -U` + lock review / Dependabot PR), rescan |
+
+## TEST 5 — Vulnerable container base image ⏳ pending Docker/CI run
+
+| | |
+|---|---|
+| Change | branch: change both `FROM python:3.12-slim` lines to an old tag, e.g. `python:3.8-slim` |
+| Why | prove base-layer CVEs surface in the *image* scan even if app deps are clean |
+| Commands | push branch → CI `container-scan` (runner has Docker) or locally `docker build` + `trivy image` |
+| Expected | Trivy image report with OS-package CVEs; CRITICALs BLOCK |
+| Actual | **Filesystem scan verified locally (Tests 1/4); image scan runs in CI** — capture the first CI `trivy-image.json` artifact as evidence |
+| Lesson | slim/old bases inherit years of CVEs; rebuilds on patched bases are the fix |
+| Fix | restore current base (pin by digest for reproducibility), rebuild, rescan |
+
+## TEST 6 — Failed automated test ✅ (locally verified)
+
+| | |
+|---|---|
+| Change | throwaway copy + `assert False` test (real repo untouched) |
+| Why | prove exit-code propagation stops the line before any publish |
+| **Actual** | **pytest exit 1** (`FAILED test_deliberate_failure`), exactly as CI treats it |
+| Evidence | local run; CI `test` job red + gate `tests: fail` |
+| Lesson | the pipeline's integrity rests on honest exit codes — no `continue-on-error` |
+| Fix | fix code or test; re-run `make test` |
+
+## TEST 7 — Successful deployment ⏳ pending Docker install + Sonar setup
+
+| | |
+|---|---|
+| Change | restore clean `main`; merge/push |
+| Expected | all jobs green → gate ALLOW → GHCR image by SHA → `make staging-up` → `/health` OK; rollback to previous SHA works |
+| Actual (partial) | app verified under uvicorn locally; **Docker build/staging await your Docker install (doc 03), GHCR publish awaits a gate-passing main run (needs doc 05)** |
+| Evidence to capture | CI run (all jobs green), GHCR package page digest, `curl /health`, rollback repeat |
+| Lesson | "deployed" = healthy *published artifact*, not a green checkmark alone |
+
+## Screenshot/evidence checklist for your portfolio
+
+CI run overview (all jobs) · gate job log (`SECURITY GATE: ALLOW/BLOCK`) ·
+SonarCloud Quality Gate · Gitleaks redacted finding · Trivy JSON summary ·
+GHCR package · `curl /health` from staging · one deliberate-failure run.

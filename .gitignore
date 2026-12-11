@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.env
+data/
+reports/*
+!reports/.gitkeep
+# Local tool downloads / caches
+.trivy-cache/
+.gitleaks-cache/
+# Intentionally-fake simulation leftovers (generated under /tmp, never committed)
+/tmp-sim-state

@@ -1,0 +1,60 @@
+name: Security (scheduled rescan)
+
+# Weekly: new CVEs are published continuously, so an image that passed last
+# month can fail today. This workflow rebuilds from main and rescans; it
+# creates no deployments. Findings go to the run summary/artifacts and a
+# failing gate fails the scheduled run visibly.
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "security/**"
+      - ".github/workflows/security.yml"
+      - "requirements.txt"
+      - "docker/Dockerfile"
+
+permissions: {}
+
+jobs:
+  rescan:
+    name: Full-history secrets + filesystem Trivy rescan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install pinned Gitleaks
+        run: |
+          V=v8.30.1
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o /tmp/gitleaks.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/${V}/gitleaks_${V#v}_linux_x64.tar.gz"
+          tar -xzf /tmp/gitleaks.tgz -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Gitleaks (full history, redacted)
+        run: |
+          mkdir -p reports
+          gitleaks detect --source . --config security/gitleaks.toml \
+            --redact --report-format json --report-path reports/gitleaks.json --no-banner
+      - name: Trivy filesystem scan (deps + config files)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: json
+          output: reports/trivy-fs.json
+          severity: CRITICAL,HIGH,MEDIUM,LOW
+          ignore-unfixed: true
+          exit-code: "0" # gate-style enforcement happens in ci.yml; here we always emit the report
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: scheduled-security-reports
+          path: reports/
+          retention-days: 30
+          if-no-files-found: ignore

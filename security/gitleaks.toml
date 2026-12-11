@@ -1,0 +1,19 @@
+# Gitleaks configuration. Extends the maintained default ruleset, then
+# allowlists ONLY obvious non-secrets (examples/placeholders).
+# Never allowlist a real credential pattern to make a scan pass — rotate the
+# credential instead (docs/06-gitleaks-explained.md).
+title = "devsecops-demo gitleaks"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documentation examples and local-only placeholders"
+paths = [
+  '''\.env\.example$''',
+  '''docs/.*\.md$''',
+  '''docker/docker-compose\.sonar\.yml$''',
+]
+regexes = [
+  '''(?i)(replace-with|example\.com|placeholder|change-me|not-a-real)''',
+]

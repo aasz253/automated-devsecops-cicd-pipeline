@@ -1,0 +1,222 @@
+name: CI (DevSecOps gate)
+
+# Runs on every push/PR to main and on manual dispatch.
+# Trust rule: pull_request events (incl. forks) NEVER publish images or
+# deploy. Only a push to main by a maintainer reaches the publish job.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Least privilege by default; jobs re-grant only what they need.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.12"
+  GITLEAKS_VERSION: "v8.30.1"
+  IMAGE_TAG: devsecops-demo:${{ github.sha }}
+
+jobs:
+  test:
+    name: 2 · Automated tests (pytest)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install pinned dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Run tests with coverage (non-zero exit fails the job = the pipeline)
+        run: |
+          mkdir -p reports
+          python -m pytest --cov=app --cov-report=xml:reports/coverage.xml \
+                           --junitxml=reports/junit.xml
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-report
+          path: reports/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  secret-scan:
+    name: 4 · Secret scan (Gitleaks, full history)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history: deleting a secret later does not erase it
+      - name: Install pinned Gitleaks
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o /tmp/gitleaks.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz"
+          tar -xzf /tmp/gitleaks.tgz -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Scan working tree + git history (findings redacted in logs/reports)
+        run: |
+          mkdir -p reports
+          gitleaks detect --source . --config security/gitleaks.toml \
+            --redact --report-format json --report-path reports/gitleaks.json --no-banner
+        # exit code 1 on any finding -> this job FAILS -> gate blocks. No continue-on-error.
+
+  sonar:
+    name: 3 · SAST (SonarCloud Quality Gate)
+    needs: test
+    # Activates only once SONAR_ORGANIZATION repo variable is set (docs/05).
+    # Until then this job is SKIPPED and the gate below FAILS CLOSED, so an
+    # unconfigured Sonar can never silently pass a main-branch build.
+    if: vars.SONAR_ORGANIZATION != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: test-report
+          path: reports
+      - uses: SonarSource/sonarqube-scan-action@v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          args: >
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+    # Note: the action waits for the Quality Gate; qg must be PASSED (see docs/05).
+
+  container-scan:
+    name: 5 · Container scan (build + Trivy + SBOM)
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build image (loaded locally, NOT pushed yet)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          load: true
+          tags: ${{ env.IMAGE_TAG }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Trivy image scan -> JSON for the gate
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE_TAG }}
+          format: json
+          output: reports/trivy-image.json
+          severity: CRITICAL,HIGH,MEDIUM,LOW
+          ignore-unfixed: true
+          # Exit 0 on purpose: the GATE job enforces policy from this JSON and
+          # fails the pipeline there. Auditable, single decision point.
+          exit-code: "0"
+      - name: Trivy SBOM (SPDX JSON)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE_TAG }}
+          format: spdx-json
+          output: reports/sbom.spdx.json
+          exit-code: "0"
+      - name: Save scanned image for the publish job (scan what you ship)
+        run: docker save "${IMAGE_TAG}" | gzip > reports/image.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scanned-image
+          path: reports/
+          retention-days: 1
+
+  security-gate:
+    name: 6 · Security gate (central policy decision)
+    needs: [test, secret-scan, sonar, container-scan]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install gate dependencies
+        run: pip install -q pyyaml==6.0.4
+      # Artifact fetch only: if it fails the gate receives no report and
+      # FAILS CLOSED below. This continue-on-error cannot bypass a finding.
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: scanned-image
+          path: reports
+      - name: Evaluate security policy (fail-closed)
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          SONAR_RESULT: ${{ needs.sonar.result }}
+          GITLEAKS_RESULT: ${{ needs.secret-scan.result }}
+        run: |
+          mkdir -p reports
+          python scripts/security-gate.py \
+            --test-result "$TEST_RESULT" \
+            --sonar-result "$SONAR_RESULT" \
+            --gitleaks-result "$GITLEAKS_RESULT" \
+            --trivy-report reports/trivy-image.json
+          python scripts/generate-report.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: security-report
+          path: reports/security-gate.json
+          retention-days: 30
+          if-no-files-found: ignore
+
+  publish:
+    name: 7 · Publish image to GHCR (main only, gate-passed only)
+    needs: security-gate
+    # SECURITY: never from a pull request, never from a fork.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # only this job may write packages
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: scanned-image
+          path: reports
+      - name: Load the exact image that passed Trivy + the gate
+        run: |
+          gunzip -c reports/image.tar.gz | docker load
+          docker images "${IMAGE_TAG}"
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }} # ephemeral, per-run, least-privilege
+      - name: Tag by commit SHA (+ release version) and push
+        run: |
+          REPO="ghcr.io/${{ github.repository }}"
+          docker tag "${IMAGE_TAG}" "${REPO}:${{ github.sha }}"
+          docker tag "${IMAGE_TAG}" "${REPO}:${APP_VERSION:-1.0.0}"
+          docker push "${REPO}:${{ github.sha }}"
+          docker push "${REPO}:${APP_VERSION:-1.0.0}"
+          echo "Published ${REPO}:${{ github.sha }} (digest: $(docker inspect --format '{{index .RepoDigests 0}}' "${REPO}:${{ github.sha }}" || echo see-push-log))"

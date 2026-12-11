@@ -1,0 +1,62 @@
+name: Deploy (ephemeral staging smoke test)
+
+# IMPORTANT ARCHITECTURE FACT (docs/02): GitHub-hosted runners are temporary
+# GitHub machines. This workflow proves the published image starts and is
+# healthy *inside the runner* using Docker Compose. The durable local
+# staging deployment runs on the developer laptop via
+# scripts/deploy-local.sh (make staging-up) after pulling the GHCR image.
+on:
+  workflow_run:
+    workflows: ["CI (DevSecOps gate)"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Commit-SHA image tag in GHCR to smoke-test"
+        required: true
+        default: "latest"
+
+permissions: {}
+
+jobs:
+  smoke-test:
+    name: Pull gated image, compose up, health-check
+    # workflow_run only for successful MAIN-branch pushes (never PRs/forks).
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    environment: staging
+    env:
+      IMAGE_SHA: ${{ github.event.workflow_run.head_sha || inputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Start published image via Compose
+        env:
+          APP_IMAGE: ghcr.io/${{ github.repository }}
+          IMAGE_TAG: ${{ env.IMAGE_SHA }}
+        run: docker compose -f docker/docker-compose.yml up -d
+      - name: Verify /health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health; then echo; echo "HEALTH OK"; exit 0; fi
+            sleep 2
+          done
+          docker compose -f docker/docker-compose.yml logs
+          exit 1
+      - name: Tear down ephemeral staging
+        if: always()
+        run: docker compose -f docker/docker-compose.yml down -v

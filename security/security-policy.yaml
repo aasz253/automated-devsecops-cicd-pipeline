@@ -1,0 +1,31 @@
+# Central DevSecOps policy — the security gate (scripts/security-gate.py)
+# reads THIS file. Change thresholds here, in review, never ad-hoc in CI.
+version: 1
+
+tests:
+  required: true            # any failing required test blocks deployment
+
+gitleaks:
+  required: true            # any finding blocks deployment
+  scan_git_history: true
+
+sonar:
+  required: true            # Quality Gate must be COMPLETED/PASSED when configured
+  # Bootstrap reality: until SONAR_ORGANIZATION / SONAR_TOKEN are configured the
+  # sonar job is skipped and the gate FAILS CLOSED ("not-configured"). Creating
+  # the free SonarCloud org is a documented setup step (docs/05), not a bypass.
+
+trivy:
+  fail_on_critical: true    # CRITICAL CVEs block the pipeline
+  fail_on_high: false       # HIGH is reported by the gate; flip to true to block
+  report_severities: [CRITICAL, HIGH, MEDIUM, LOW]
+  ignore_unfixed: true      # unfixed findings are listed, not gate-blocking
+
+artifacts:
+  publish_image_only_on_main: true
+  publish_from_pull_request: false
+  require_gate_pass_before_publish: true
+
+deployment:
+  staging_environment: staging
+  require_health_check: true

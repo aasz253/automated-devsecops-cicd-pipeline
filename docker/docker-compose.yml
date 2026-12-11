@@ -1,0 +1,39 @@
+# Local staging only. Real deployment happens on this laptop AFTER the
+# security gate passes in CI and the image is pulled from GHCR:
+#   IMAGE_TAG=<commit-sha> make staging-up
+# GitHub-hosted runners cannot reach this machine (see docs/02).
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: ${APP_IMAGE:-devsecops-demo}:${IMAGE_TAG:-local}
+    # Secrets come from the untracked ../.env (cp .env.example .env).
+    # Change the values there — never commit real values.
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-staging}
+      DATABASE_PATH: /app/data/app.db
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - app-data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  app-data:
